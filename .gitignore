@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.DS_Store
+.env
+.env.*
+.aws/
+kaggle.json
+data/**
+!data/manifests/
+!data/manifests/*.csv
+!data/manifests/*.json
+!data/splits.json
+checkpoints/**
+results/**
+!results/.gitkeep
