@@ -1,22 +1,26 @@
-# DocRestore — Full Implementation Plan (Phases 3 and 4)
+# DocRestore implementation plan
 
-**Status:** Full project implementation and execution in progress on 25 November 2026. The user requested completion after discussing the exploratory option. Models, patch/OCR pipelines, benchmarking, export checks and the local app are implemented; matched 40-epoch training over three seeds and final verification are running.
+Original design for Phases 3 and 4, with execution notes from 25 November 2026. The proposed layout and settings below describe the plan; see [README.md](README.md) for current instructions and the notebooks for executed results.
 
-**Current execution decision:** Complete the remaining stages in order without another intermediate approval gate. Use an explicitly exploratory clean-image-group split (100 train / 20 validation / 24 test), retaining all four copies of an identical target in one partition. `data/splits.json` records this limited scope. The original strict-source diagnostic is preserved as `data/splits_strict.json`: independent-content generalization remains unproven. No new primary dataset, architecture or loss was substituted. This completion request supersedes the stop-after-each-step workflow below; the scientific limitations remain.
+## Execution notes: 25 November 2026
 
-**Step 0 execution notes:** Python 3.11.6, MPS and CPU arithmetic checks, seeded reproducibility and Tesseract 5.5.4 with English language data passed. See `notebooks/01_docrestore.ipynb` and `results/environment*.json`. The existing Kaggle data remains at `data/denoising-dirty-documents/raw/`; it was not moved. The kernel is registered under `.venv` instead of the user-level Jupyter directory so setup remains project-local. No training or benchmark results are claimed.
+The original status note described the models, patch/OCR pipelines, benchmarking, export checks and local app as implemented, with matched 40-epoch training over three seeds and final verification still running. The completed experiment used one seed, as reported in the executed notebook.
 
-**Step 1 execution notes:** All 144 paired and 72 unpaired images decode, with matching paired dimensions and no exclusions. Hashes identify only 36 distinct clean images, each repeated four times. Reviewed fonts/scales/crops repeat two textual content families, 72 pairs each. Three nonempty source-disjoint partitions are impossible; the blocked diagnostic remains in `data/splits_strict.json`. The active exploratory split and its limitation are recorded separately. Audit/EDA outputs, native alignment crops, descriptive original-input metrics and 576 fixed all-page degradation recipes are saved. Evaluation recipes are joined to the frozen active split by page ID. No raw image was changed.
+The recorded decision was an exploratory split grouped by identical clean images: 100 train / 20 validation / 24 test pages, with all four copies of each target in one partition. These were the originally recorded counts; see [README.md](README.md) for the executed split. The designated split file was `data/splits.json`, with the strict-source diagnostic preserved as `data/splits_strict.json`. Independent-content generalization remained unproven. The primary dataset, architecture and loss were retained.
 
-**Execution order:** Kaggle dataset → notebook proof of concept → fair benchmarking → export/reload → Streamlit app. Complete one stage at a time; stop at each acceptance gate for review.
+Environment checks passed with Python 3.11.6, MPS and CPU arithmetic, seeded reproducibility, and Tesseract 5.5.4 with English language data. See `notebooks/01_docrestore.ipynb` and `results/environment*.json`. At this stage the Kaggle data remained at `data/denoising-dirty-documents/raw/`. The kernel was registered under `.venv` to keep setup project-local. These checks covered setup only.
+
+The data audit decoded all 144 paired and 72 unpaired images, with matching paired dimensions and no exclusions. Hashes identified 36 distinct clean images, each repeated four times. Font, scale and crop review found two textual content families, 72 pairs each, so three nonempty source-disjoint partitions were impossible. Audit/EDA outputs, native alignment crops, descriptive original-input metrics and 576 fixed all-page degradation recipes were saved. Evaluation recipes join the frozen active split by page ID. Raw images were unchanged.
+
+The planned sequence was dataset audit, notebook proof of concept, benchmarking, export/reload, then the Streamlit app.
 
 ## 1. Scope and objective
 
-Demonstrate that residual reconstruction improves document restoration compared with a conventional convolutional denoising VAE. First complete a reproducible Jupyter notebook, then deploy the exported models in a Streamlit application. Do not add foreground weighting, gradient losses, attention, GANs, gating or frequency-selective connections to the main models.
+Test whether residual reconstruction improves document restoration compared with a conventional convolutional denoising VAE. Complete a reproducible Jupyter notebook, then use the exported models in a Streamlit application. Keep foreground weighting, gradient losses, attention, GANs, gating and frequency-selective connections outside the main comparison.
 
-The earlier synthetic digit pilot motivates the approach but does not establish generalization to documents. Residual learning is established; describe the contribution as a task-specific structural modification, not a world-first algorithm.
+The earlier synthetic digit pilot motivates the approach; document generalization needs separate evidence. Residual learning is established. The contribution is a task-specific structural modification and controlled comparison.
 
-## 2. Project structure
+## 2. Proposed project structure
 
 ```text
 DocRestore/
@@ -52,11 +56,11 @@ DocRestore/
 └── plan.md
 ```
 
-Keep experimentation in one notebook. Put the model class in `src/model.py` from the start (or extract it from the notebook without changing its behavior before exporting) so the application imports exactly the same class. Avoid duplicating the model definition. Use paths relative to the project root, including when running the notebook from its subdirectory. Keep generated data and large checkpoints out of Git unless intentionally distributed.
+Keep experimentation in one notebook, with the shared model class in `src/model.py` so notebook and app use the same definition. Extracting the class before export should preserve its behavior. Resolve paths from the project root, including when running the notebook from its subdirectory. Keep generated data and large checkpoints out of Git unless intentionally distributed. Preserve prepared data and successful checkpoints; record seeds, configurations and runs in separate experiment directories.
 
-## 3. Phase 3 — Notebook implementation
+## 3. Phase 3: notebook implementation
 
-### Step 0 — Environment and reproducibility
+### Step 0: environment and reproducibility
 
 From the project root on macOS:
 
@@ -78,9 +82,9 @@ Use the `Python (DocRestore)` kernel in VS Code/Jupyter. MPS is for a compatible
 
 Acceptance: notebook imports succeed; device is printed; OCR works on a clean sample.
 
-### Step 1 — Acquire, audit and split the primary dataset
+### Step 1: acquire, audit and split the primary dataset
 
-**Primary dataset:** [Kaggle Denoising Dirty Documents](https://www.kaggle.com/competitions/denoising-dirty-documents/data). The expected dataset has 144 paired training documents and 72 competition test images without supplied clean targets. Verify counts after extraction rather than hardcoding them. The user downloads the data manually (Kaggle login and competition rules may be required). Do not create or substitute a different dataset silently.
+Use [Kaggle Denoising Dirty Documents](https://www.kaggle.com/competitions/denoising-dirty-documents/data), expected to contain 144 paired training documents and 72 competition test images without supplied clean targets. Verify counts after extraction. Download requires the user's Kaggle account and may require accepting the competition rules.
 
 #### 1.1 Download and organize
 
@@ -110,24 +114,24 @@ Retain original Kaggle degraded/clean pairs. Add synthetic Gaussian blur and noi
 | Variant | Proposed initial parameters | Purpose |
 |---|---|---|
 | Original Kaggle | As supplied | Background noise, stains and document artifacts |
-| Mild blur/noise | blur sigma 0.5–1.0 px; noise std 0.01–0.02 | Light degradation |
-| Moderate blur/noise | sigma 1.0–1.75 px; noise std 0.02–0.035 | Main restoration challenge |
-| Severe blur/noise | sigma 1.75–2.5 px; noise std 0.035–0.05 | Stress test |
+| Mild blur/noise | blur sigma 0.5 to 1.0 px; noise std 0.01 to 0.02 | Light degradation |
+| Moderate blur/noise | sigma 1.0 to 1.75 px; noise std 0.02 to 0.035 | Main restoration challenge |
+| Severe blur/noise | sigma 1.75 to 2.5 px; noise std 0.035 to 0.05 | Stress test |
 | Clean input | No added degradation | Check unnecessary corrections |
 
 Starting training sampling mix: 50% original Kaggle degradation, 45% synthetic blur/noise, 5% clean inputs. Include blur-only and noise-only samples within the synthetic portion. These probabilities and ranges are starting assumptions; adjust only after training/validation inspection, before final test. Use a fixed, shared manifest or deterministic RNG keyed by seed, epoch, page ID and variant so both models receive identical augmentations and patch coordinates. Prefer caching a modest number of degraded pages or generating them deterministically when needed instead of storing all patches on disk.
 
 For validation/test, predefine and freeze the original variant plus one reproducible mild, moderate and severe synthetic variant per page (fixed seed and parameters). Report each degradation category separately; optionally evaluate clean identity as a separate diagnostic. Do not count multiple variants of the same page as independent documents when calculating uncertainty. Save settings in `data/manifests/degradations.csv`.
 
-**Acceptance:** paired count and exclusions documented, alignment checked, disjoint source groups, split saved, examples and EDA visible in notebook, fixed validation/test degradation metadata saved. Stop here for review before implementing training.
+Acceptance: document paired counts and exclusions, check alignment and source-group separation, save the split and fixed validation/test degradation metadata, and show examples and EDA in the notebook. The execution notes above record why the original source-group criterion could not be met.
 
-### Step 2 — Patch preprocessing and independent OCR test set
+### Step 2: patch preprocessing and independent OCR test set
 
 #### 2.1 Patch pipeline
 
 - Convert to grayscale float32 in [0,1] (black=0, white=1); preserve native page resolution, do not resize whole pages to 128 x 128.
 - Start with 128 x 128 patches. Use identical coordinates in degraded and clean pages, and pad the same boundaries on both. Use white padding consistently (or a documented alternative shared by training and inference).
-- For the initial training run, sample about 20–40 patches per training page per epoch, approximately 2,000–4,000 samples total for 100 pages. Ensure a mix of text-rich and blank/background patches; optionally cap blank patches at roughly 20%, using a simple foreground fraction threshold on the clean target. Preserve some clean/background examples. Sample deterministically for each epoch and model. Do not discard any pixels during full-page evaluation.
+- For the initial training run, sample about 20 to 40 patches per training page per epoch, approximately 2,000 to 4,000 samples total for 100 pages. Ensure a mix of text-rich and blank/background patches; optionally cap blank patches at roughly 20%, using a simple foreground fraction threshold on the clean target. Preserve some clean/background examples. Sample deterministically for each epoch and model. Do not discard any pixels during full-page evaluation.
 - For validation/test full pages, tile with 128 x 128 patches and stride 96 (32 px overlap). Pad right/bottom to guarantee complete coverage. Include all patches, accumulate predictions and strictly positive overlap weights, divide by accumulated weights, and crop to original height/width. Use simple overlap averaging initially. Reuse identical tiling and blending in the app.
 - Avoid materializing millions of patches in RAM; a Dataset with a page/coordinate manifest and small cache is sufficient. Keep DataLoader `num_workers=0` initially for straightforward macOS notebook execution. Return paired tensors `(degraded, clean)` with shape `[1,128,128]`; batched shape `[B,1,128,128]`. Batch size 32 (16 if memory constrained).
 - Create `train_loader`, `val_loader` and `test_loader` (or deterministic page/patch iterators for evaluation). Use the complete stitched pages for main validation and test metrics, even if patch-level metrics are also recorded.
@@ -135,9 +139,9 @@ For validation/test, predefine and freeze the original variant plus one reproduc
 
 #### 2.2 Independent synthetic OCR benchmark
 
-Kaggle clean image targets support image metrics, but the dataset does not provide verified text transcripts. Generate **30 new synthetic printed documents** with exact text transcripts for a separate OCR generalization benchmark. Do not train on these documents or use them to tune weights, epochs, OCR settings or thresholds. If OCR configuration needs adjustment, create a separate small validation-only synthetic set.
+Kaggle clean image targets support image metrics, but the dataset does not provide verified text transcripts. Generate 30 new synthetic printed documents with exact text transcripts for a separate OCR generalization benchmark. Reserve them for testing; tune weights, epochs, OCR settings and thresholds on separate validation data. If OCR configuration needs adjustment, create a small validation-only synthetic set.
 
-- Use Pillow and available local fonts; render varied headings, paragraphs, words, numbers, punctuation and simple invoice/report layouts. Keep the scope to English printed text. Start with 768 x 1024 grayscale pages and readable font sizes (~18–32 px). Ensure no clipped text and preserve ground-truth reading order.
+- Use Pillow and available local fonts; render varied headings, paragraphs, words, numbers, punctuation and simple invoice/report layouts. Keep the scope to English printed text. Start with 768 x 1024 grayscale pages and readable font sizes (about 18 to 32 px). Ensure no clipped text and preserve ground-truth reading order.
 - Generate one clean page and fixed mild/moderate/severe degradation variants per source (90 degraded pages if all three variants are used); optionally include clean OCR reference. Use separate IDs/seeds from training. Save `data/synthetic/clean/`, `degraded/`, `transcripts/` and a manifest tying variants to their source page and exact transcript.
 - Verify clean-image OCR on validation-only examples; record clean test OCR as a reference, not a guaranteed perfect upper bound. Use identical Tesseract language, page segmentation and normalization for all methods. No reference transcript should come from OCR of a clean image and be called ground truth.
 - Unpaired actual scans and Kaggle competition test pages can be shown qualitatively. If independent verified transcripts are available for real scans, OCR CER/WER can be reported there too. Helsinki Deblur Challenge is optional external evaluation, outside the MVP.
@@ -152,9 +156,9 @@ Kaggle clean image targets support image metrics, but the dataset does not provi
 
 *Target split, subject to grouping and data audit.
 
-**Acceptance:** loaders produce aligned tensors; tile/stitch identity passes; split isolation passes; visual examples and OCR manifests are ready. No training until this gate passes.
+Acceptance: loaders produce aligned tensors, tile/stitch identity and split isolation checks pass, and visual examples and OCR manifests are ready before training.
 
-### Step 3 — Define both models
+### Step 3: define both models
 
 Reuse the fully convolutional architecture from the successful residual pilot. It accepts patch dimensions divisible by 4. No new layers are required to handle 128 x 128 patches.
 
@@ -174,7 +178,7 @@ Use a single `VAE(residual=False/True)` class. Do not apply sigmoid before the r
 
 Acceptance: both models output the correct shape and range, have equal parameter counts, and produce finite loss/gradients on a small batch.
 
-### Step 4 — Train and validate
+### Step 4: train and validate
 
 - First smoke test: overfit a few patches, then run 1 epoch per model on a small dataset. Inspect images and loss before full training.
 - Initial full configuration: Adam, learning rate 0.002, beta 0.001, 40 epochs, batch size 32. These are starting values from the digit pilot except for batch size, not validated document hyperparameters.
@@ -182,27 +186,36 @@ Acceptance: both models output the correct shape and range, have equal parameter
 - Save the best checkpoint for each model by a predeclared validation metric (e.g. full-page gradient MAE, lower is better). Use the same selection rule and evaluation frequency for both. Log validation PSNR/SSIM and text F1 as secondary metrics. Optionally use OCR CER on validation pages to select a common configuration, never test results.
 - Start with one seed to establish concept; repeat the final configuration with three seeds (e.g. 42, 43, 44) for the reported comparison. Save individual seed results and checkpoints separately; select the deployment checkpoint using validation only.
 
-Acceptance: loss is finite and reconstructions improve on validation; both models receive identical treatment. If improvements are weak, inspect convergence and patch resolution on validation rather than changing test data or claiming success.
+Acceptance: loss is finite, reconstructions improve on validation, and both models receive identical treatment. Diagnose weak results using validation convergence and patch resolution. Keep test data locked.
 
-### Step 5 — Full-page restoration
+### Step 5: full-page restoration
 
 Restore a held-out validation page using both models, first displaying clean/degraded/baseline/residual images and zoomed text crops. Stitch overlapping patches into the original resolution. Extract text with Tesseract using fixed OCR settings. Keep the original degraded input available alongside all restorations.
 
-Acceptance: notebook displays a complete restored page with no missing boundaries, and extracted text. The model should visibly preserve text rather than generate plausible replacement characters. Review errors even if metrics improve.
+Acceptance: notebook displays a complete restored page with no missing boundaries, plus extracted text. Inspect character preservation and review errors even if metrics improve.
 
-### Step 6 — Benchmark on locked test documents
+### Step 6: benchmark on locked test documents
 
-Compare degraded input (no processing), unsharp masking (optional but useful, parameters fixed on validation), baseline VAE and residual VAE on the same test pages. Include clean target OCR as a reference ceiling/check, not a restoration method.
+Compare degraded input, baseline VAE and residual VAE on the same test pages. An optional unsharp-masking baseline should use parameters fixed on validation. Include OCR of clean targets as a reference.
 
-Use two separate quantitative benchmarks. Primary **image** endpoint on held-out Kaggle pairs: full-page gradient MAE (the selected bottleneck is detail loss); also report PSNR, SSIM and MSE. Primary **application** endpoint on the independent synthetic OCR set: character error rate (CER) against exact transcripts, using identical OCR configuration and text normalization for all methods. Include OCR WER as a secondary metric. Do not claim CER on Kaggle pages unless verified transcripts exist. Report total edits divided by total reference characters; also show per-page distributions. Secondary metrics: PSNR, SSIM (data_range=1), gradient MAE, foreground/background MAE, text pixel F1 (fixed 0.5 threshold), MSE and inference latency. CER measures text accuracy; F1 measures pixel overlap, not OCR. Use paired page-level metrics, results by degradation severity and mean/std across training seeds. Report latency on the same hardware and image size, using warm-ups and device synchronization; include end-to-end page processing latency separately from model-only latency if measured.
+Use two quantitative benchmarks:
+
+| Benchmark | Primary endpoint | Other metrics |
+|---|---|---|
+| Held-out Kaggle pairs | Full-page gradient MAE, targeting detail loss | PSNR, SSIM (data_range=1), MSE, foreground/background MAE, text pixel F1 at a fixed 0.5 threshold |
+| Independent synthetic OCR set | Character error rate (CER) against exact transcripts | Word error rate (WER) |
+
+Use identical OCR configuration and text normalization for all methods. Calculate aggregate CER as total edits divided by total reference characters, and show per-page distributions. Kaggle CER requires verified transcripts. CER measures text accuracy; pixel F1 measures image overlap. Report paired page-level results, degradation categories and mean/std across training seeds.
+
+Measure inference latency on the same hardware and image sizes, with warm-ups and device synchronization. If end-to-end page latency is measured, report it separately from model-only latency.
 
 Latent-use diagnostic: compare correct posterior means with a fixed shuffled assignment across distinct patches of matching shape. Keep degraded input unchanged in the residual branch. Report change in reconstruction error; this is evidence of latent dependence, not proof that every latent element is active.
 
 Minimum result figures: training/validation curves, full page comparison, zoomed text comparison, residual correction map (signed `restored - degraded`), metric comparison and OCR examples. Export numerical results and figures to `results/`.
 
-Decision gate: a working model must improve over degraded input on practical metrics; a successful structural contribution should improve over the standard VAE on document fidelity and ideally CER, without unacceptable artifacts. If CER is unchanged or worse, report that honestly and analyze the trade-off; do not infer readability improvements solely from pixel metrics. Multiple seeds and real-world examples are needed before strong generalization claims.
+Assess practical improvement against the degraded input and the structural change against the standard VAE. Look for better document fidelity and CER without unacceptable artifacts. Report unchanged or worse CER and examine the trade-off; pixel metrics alone do not establish readability. Multiple seeds and real-world examples are needed for strong generalization claims.
 
-### Step 7 — Export checkpoints and verify reload (mandatory)
+### Step 7: export checkpoints and verify reload
 
 Export both trained models as PyTorch state dictionaries plus configuration, not an entire pickled model object. Use the same model class in notebook and app.
 
@@ -233,15 +246,15 @@ Use only trusted local checkpoints. Save a small metadata/results file with sele
 
 Acceptance: both `.pt` files exist, load successfully in a fresh process, and restore an unseen input without training. This is the Phase 3 handoff.
 
-## 4. Phase 4 — End-to-end Streamlit application
+## 4. Phase 4: Streamlit application
 
 Begin only once the notebook and export/reload checks are complete.
 
-### Step 8 — Extract shared inference
+### Step 8: extract shared inference
 
 Move tested grayscale conversion, patch tiling, stitching, checkpoint loading and deterministic inference into `src/inference.py`. Update notebook to use it or verify outputs are identical to notebook implementation. Expose a simple `restore_document(image, model, config, device)` function. Keep OCR separate or a small function in the same module. No training code in app. Use `st.cache_resource` to load both models once. Use CPU fallback, and limit upload size/pixel count to avoid excessive memory use.
 
-### Step 9 — Build one-page demo
+### Step 9: build one-page demo
 
 - Upload PNG/JPG of a degraded printed document (PDF support optional and not part of MVP).
 - Show original image and both VAE reconstructions side by side; support zoomed crops or full-size previews so users can inspect strokes.
@@ -249,11 +262,11 @@ Move tested grayscale conversion, patch tiling, stitching, checkpoint loading an
 - Download restored PNG and extracted TXT. Preserve original dimensions. Provide a few sample documents for demonstrations.
 - Show a short warning: restoration can alter text; verify important numbers and characters against original. Do not claim recovery of fully erased information.
 
-### Step 10 — Demo and final checks
+### Step 10: demo and final checks
 
 Run `streamlit run app.py` using the local `.venv`. Test a clean image, a blurry text page, an uneven/noisy scan, an odd-sized image, invalid upload and CPU-only execution. Check that both checkpoint types load correctly and no retraining happens. Check restored dimensions, download contents and OCR results. Demo locally first; hosted deployment is optional and would need packaging the checkpoints and Tesseract binary/language data.
 
-Acceptance: upload → restoration → comparison → OCR → download works in a fresh app session with existing checkpoints.
+Acceptance: upload, restoration, comparison, OCR and download work in a fresh app session with existing checkpoints.
 
 ## 5. Notebook order and milestones
 
@@ -266,20 +279,11 @@ Acceptance: upload → restoration → comparison → OCR → download works in 
 7. Locked test benchmark, OCR and latent shuffling.
 8. Save results, export weights and verify reload.
 
-**First visual milestone:** paired degraded/clean Kaggle document examples in Step 1; first trained proof of concept in Step 4–5. **Phase 3 completion:** reproducible notebook, metrics, figures and two loadable checkpoints. **Phase 4 completion:** functional Streamlit demo using those same checkpoints.
+Show paired degraded/clean examples in Step 1 and a trained proof of concept in Steps 4 and 5. Phase 3 delivers the reproducible notebook, metrics, figures and two loadable checkpoints. Phase 4 uses those checkpoints in the Streamlit demo.
 
-## 6. Implementation rules
+## 6. Deliverables
 
-- Complete one step at a time; do not build the app before the notebook evidence is available.
-- Keep the residual connection as the sole primary modification. Additional practical baselines do not alter the proposed model.
-- Keep initial training small enough to run locally on MPS, then expand after validation if required.
-- Never invent benchmark results. Clearly distinguish preliminary synthetic evidence, real-document evaluation and future hypotheses.
-- Keep a README with exact environment, dataset acquisition/generation, notebook and application instructions. Record any deviations from the plan and why.
-
-
-## 7. Step-by-step execution and deliverables
-
-| Step | Deliverable | User review before continuing |
+| Step | Deliverable | Completion check |
 |---|---|---|
 | 0 | `.venv`, kernel, requirements, device/OCR check | MPS or CPU works |
 | 1 | Kaggle audit, EDA, `splits.json`, manifests | Counts, alignment, examples and split separation |
@@ -293,9 +297,9 @@ Acceptance: upload → restoration → comparison → OCR → download works in 
 | 9 | `app.py` | Upload, comparison, OCR and download |
 | 10 | README, demo tests and results | End-to-end workflow confirmed |
 
-**Notebook-first milestone:** after Steps 0–5, show the concept working on held-out document pages before spending effort on final test benchmarking or Streamlit UI. If it fails, use validation data to diagnose data alignment, patch seams, training convergence or capacity. Do not add another novelty or change the locked test set. Any capacity adjustment must apply equally to both models.
+After Steps 0 to 5, inspect held-out validation pages before final benchmarking or UI work. Use validation data to diagnose alignment, patch seams, convergence or capacity. Apply capacity adjustments equally to both models and keep the test set locked. Initial training should fit local MPS resources; expand it after validation if needed.
 
-**Minimum files to carry into the app:** `src/model.py`, `src/inference.py`, both trusted `.pt` checkpoints, preprocessing metadata and the Python environment/OCR dependency. The app does not require the Kaggle dataset or notebook to be running. It must not retrain on uploads.
+The planned app package needs `src/model.py`, `src/inference.py`, both trusted `.pt` checkpoints, preprocessing metadata and the Python environment/OCR dependency. Inference runs without the Kaggle dataset or a running notebook. Uploads use existing weights.
 
 ### Suggested notebook outputs
 
@@ -306,20 +310,12 @@ Acceptance: upload → restoration → comparison → OCR → download works in 
 - Metrics table by degradation type, per-page metric CSV, OCR CER/WER table and latent-use diagnostic.
 - Export/reload verification output and selected checkpoint metadata.
 
-### Working instructions for an implementation assistant (e.g. Codex)
+Record the tested environment, dataset acquisition/generation, notebook and app commands in the README, including deviations from this plan. Report results from actual execution and distinguish the digit pilot, document experiments and untested hypotheses.
 
-- Read `plan.md` and inspect existing files before each step. Treat the residual VAE as frozen scope. Make only changes required by the current step.
-- Use the existing project-local `.venv`; do not install packages globally, create extra environments, or move raw data. Ask the user to download the dataset manually if it is missing.
-- Maintain one main notebook, `notebooks/01_docrestore.ipynb`, with clear markdown sections, compact code and visible outputs. Put the shared model class in `src/model.py`; keep inference reusable. Do not create separate training notebooks for each model.
-- Run small CPU/MPS smoke checks if available; do not claim training has completed if it has not. For expensive training, provide the exact notebook cells/command for the user to run locally. Record results only from actual execution.
-- After each step, summarize changed files, tests/checks performed, observed results, outstanding blockers and what the user needs to run. Do not advance past a review gate without the user's instruction.
-- Do not regenerate a working dataset or retrain successful checkpoints unnecessarily. Preserve previous runs and use clearly named experiment directories. Keep source/group splits frozen for final comparison. Save seeds and configurations.
-- Do not rewrite Phase 2 or add new losses, extra skip connections, learned gating, attention or hybrid architectures unless the user explicitly changes the scope.
-
-## 8. Current decisions and limitations
+## 7. Planned limits
 
 - The preliminary digit experiment motivates the structural change; it is not evidence of real-document OCR improvement. The full notebook experiment must establish that separately.
-- Residual learning is an established technique. The contribution is a controlled task-specific adaptation and benchmark, not a claim of first invention.
+- Residual learning is established; this project evaluates a controlled task-specific adaptation.
 - Initial patch size, sample budget, blur/noise ranges, training mix and hyperparameters are proposed settings and may need adjustment using validation only. Dataset counts and alignment must be confirmed after download.
 - A single-seed notebook is adequate for the first proof of concept; repeat the final comparison across three seeds for stronger evidence. Report observed trade-offs even if the residual model does not win every metric.
 - App MVP supports PNG/JPG, English printed text and local execution. PDF, handwriting, torn/missing text and hosted deployment are out of scope initially.

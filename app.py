@@ -1,4 +1,4 @@
-"""DocRestore: Phase 4 Streamlit application. Run from the project root."""
+"""Streamlit demo for comparing document restoration models."""
 from pathlib import Path
 import base64
 import hashlib
@@ -16,17 +16,17 @@ LABELS = {'original': 'Original (grayscale)', 'baseline': 'Baseline VAE',
 st.set_page_config(page_title='DocRestore', page_icon='📄', layout='wide')
 st.title('DocRestore')
 st.caption('Clean up a document image and compare the results')
-st.write('DocRestore is a research project that compares two trained AI models for reducing noise and background marks in printed documents. The Baseline VAE reconstructs the page; the Residual VAE learns corrections to the original image. Compare both results to see which preserves your text better.')
+st.write('DocRestore compares two trained variational autoencoders (VAEs) for removing noise and background marks from printed documents. The Baseline VAE reconstructs the page; the Residual VAE predicts corrections to the original image.')
 st.subheader('How to use DocRestore')
 st.markdown('''
-1. **Choose a document.** Upload a PNG, JPG, TIFF or BMP image (up to 12 megapixels), or tick **Use the exported validation example instead** to try the sample. For a multipage TIFF, only the first page is used.
-2. **Click Restore document.** Compare the original image with the Baseline VAE and Residual VAE results. You can leave the sidebar settings at their defaults.
-3. **Inspect the full result.** Under **View a full document**, choose a version and fit the whole page on screen, or view it at 100% or 200% and scroll to inspect details. Use **Download PNG** below either comparison result to save the entire restored image.
-4. **Read or save the text.** OCR means reading text from an image. Click **Extract text from all three versions**, compare the text tabs, then use **Download text**. English printed text is supported. In the sidebar, choose **Automatic page layout** for columns, **Single text block** for one block, or **Sparse text** for scattered labels; extract again after changing it.
+1. Upload a PNG, JPG, TIFF or BMP image (up to 12 megapixels), or select **Use the exported validation example instead**. For a multipage TIFF, only the first page is used.
+2. Click **Restore document** to compare the original, Baseline VAE and Residual VAE images.
+3. Under **View a full document**, choose a version and fit the page on screen, or scroll at 100% or 200%. Use **Download PNG** to save a restored image.
+4. Click **Extract text from all three versions** to run OCR, then compare the text tabs or use **Download text**. OCR reads English printed text from an image. Choose a page layout in the sidebar and extract again if you change it.
 ''')
-st.caption('Check names, numbers and characters against the original: restoration and OCR can introduce errors. Missing text and severe blur may not be recoverable. The app uses existing trained models; uploads do not train them.')
+st.caption('Check names, numbers and characters against the original: restoration and OCR can introduce errors. Missing text and severe blur may not be recoverable. Uploads do not train the models.')
 
-# Cache trusted local model objects across UI interactions.
+
 @st.cache_resource(show_spinner=False)
 def cached_models(folder, device, fingerprint):
     return load_models(folder, device)
@@ -52,8 +52,8 @@ with st.sidebar:
 - **Automatic page layout:** a full page with headings, paragraphs or columns.
 - **Sparse text:** scattered labels, isolated words or short pieces of text.
 ''')
-        st.write('After restoring the document, click **Extract text from all three versions**. If you change the layout, click it again to refresh the text.')
-        st.caption('This setting affects text extraction only. Your restored images stay the same. Check the extracted text against the original image for mistakes.')
+        st.write('Click **Extract text from all three versions** after restoring the document or changing the layout.')
+        st.caption('Page layout affects OCR only; it does not change the restored images.')
 
 if folder is None or not folder.is_dir():
     clear_outputs()
@@ -125,7 +125,7 @@ st.subheader('2. View a full document')
 view_name = st.selectbox('Document to view', list(LABELS), index=2,
                          format_func=lambda name: LABELS[name])
 view_size = st.radio('View size', ['Fit whole page', '100%', '200%'], horizontal=True)
-st.caption('The viewer contains the entire image. At 100% or 200%, scroll inside the viewer to see every part of the page. PNG downloads keep the original dimensions.')
+st.caption('Scroll inside the viewer at 100% or 200% to inspect the full page. PNG downloads keep the original dimensions.')
 # Embed the original PNG: Streamlit image previews may shrink wide images.
 full_image = images[view_name]
 encoded = base64.b64encode(png_bytes(full_image)).decode('ascii')
@@ -135,7 +135,7 @@ display_style = ('max-width:100%;max-height:620px;width:auto;height:auto;'
 st.html(
     f'<div style="width:100%;max-height:650px;overflow:auto" tabindex="0" '
     f'role="region" aria-label="Full document viewer">'
-    f'<img alt="{LABELS[view_name]} — complete document" '
+    f'<img alt="{LABELS[view_name]}: complete document" '
     f'src="data:image/png;base64,{encoded}" style="display:block;{display_style}">'
     f'</div>')
 
@@ -150,7 +150,7 @@ with st.expander('Zoom into the same region in all three images', expanded=True)
         col.image(images[name][top:top+ch,left:left+cw], caption=LABELS[name], use_container_width=True)
 
 st.subheader('4. OCR comparison')
-st.caption('English Tesseract OCR is applied independently to each image. Restoration can introduce recognition errors; choose the output that best matches the document.')
+st.caption('Tesseract reads English text from each image separately. Compare the results against the original document.')
 if st.button('Extract text from all three versions'):
     st.session_state.pop('ocr_result', None)
     try:
