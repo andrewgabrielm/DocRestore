@@ -4,6 +4,10 @@ DocRestore compares two small variational autoencoders for cleaning printed docu
 
 Training and benchmarking are recorded in [the executed notebook](notebooks/01_docrestore_final.ipynb). A local Streamlit app loads the exported models for image restoration, OCR and downloads.
 
+## Architecture
+![Uploading image.png…]()
+
+
 ## Run the app
 
 From the project root, using the existing local environment:
