@@ -64,6 +64,35 @@ def load_models(folder, device='cpu'):
     return loaded
 
 
+def discover_winner(root):
+    """Find notebook 05 winner exports (results/<run>/export_winner), newest first."""
+    return sorted((p for p in (Path(root) / 'results').glob('*/export_winner')
+                   if (p / 'winner_vae.pt').is_file() and (p / 'docrestore_winner.py').is_file()),
+                  key=lambda p: (p / 'winner_vae.pt').stat().st_mtime, reverse=True)
+
+
+def load_winner(folder, device='cpu'):
+    """Load the winning VAE exported by notebook 05 (format version 2)."""
+    folder = Path(folder).resolve()
+    ckpt = torch.load(folder / 'winner_vae.pt', map_location='cpu', weights_only=True)
+    if ckpt.get('format_version') != 2 or ckpt.get('smoke_only', True):
+        raise ValueError('winner: expected a full notebook 05 version-2 checkpoint, not a smoke run')
+    cfg = ckpt['config']
+    patch, stride = cfg['patch_size'], cfg['stride']
+    if not isinstance(patch, int) or not isinstance(stride, int) or patch <= 0 or patch % 4 or not 0 < stride <= patch:
+        raise ValueError('winner: invalid patch configuration')
+    if cfg.get('pixel_range') != [0, 1] or cfg.get('in_channels') != 1:
+        raise ValueError('winner: incompatible pixel format')
+    module = import_export(folder, ckpt['model_module'])
+    model = module.BUILDERS[ckpt['builder']]()
+    model.load_state_dict(ckpt['state'], strict=True)
+    model.to(device).eval()
+    return dict(model=model, restore=module.restore_document, config=cfg,
+                seed=ckpt['seed'], epoch=ckpt['best_epoch'], name=ckpt['name'],
+                family=ckpt['family'], val_gradient_mae=ckpt['val_gradient_mae'],
+                params=sum(p.numel() for p in model.parameters()))
+
+
 def decode_image(raw):
     """Respect EXIF orientation, composite transparency on white, keep native resolution."""
     with Image.open(io.BytesIO(raw)) as source:
@@ -82,11 +111,10 @@ def synchronize(device):
 
 
 def restore_all(image, loaded, device='cpu'):
-    """Restore both versions using their exported patch inference function."""
+    """Restore with every loaded model using its exported patch inference function."""
     images = {'original': image}
     timings = {}
-    for name in NAMES:
-        item = loaded[name]
+    for name, item in loaded.items():
         cfg = item['config']
         synchronize(device)
         start = time.perf_counter()

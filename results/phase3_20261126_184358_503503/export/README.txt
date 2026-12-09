@@ -1,0 +1,1 @@
+Load trusted checkpoints with torch.load(..., map_location="cpu", weights_only=True). Instantiate VAE(config["residual"]), load model_state_dict, eval(), and call restore_document with config patch_size and stride.

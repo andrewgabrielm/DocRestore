@@ -1,0 +1,8 @@
+Run: full; seeds [42, 43, 44]; 40 epochs.
+VAEs with an active latent in every seed: hires_lat8, hires_lat4, detail_fb, residual, hires_het, baseline.
+VAEs whose latent is unused: detail_skip, detail, cvae, detail_gate, detail_resize, detail_lat8, detail_small.
+Winner by the fixed rule: hires_lat8 (validation gradient MAE 0.0408; residual VAE 0.0522; CNN control 0.0410).
+Holdout, hires_lat8 minus residual: PSNR +3.1426 (95% CI +2.9701 to +3.3180); CER -0.0187 (95% CI -0.0232 to -0.0144); number accuracy +0.0492 (95% CI +0.0372 to +0.0622).
+Holdout, hires_lat8 minus cnn: PSNR +0.1305 (95% CI +0.0674 to +0.1894); CER -0.0013 (95% CI -0.0026 to +0.0000); number accuracy -0.0008 (95% CI -0.0061 to +0.0044).
+Uncertainty passing all criteria: none.
+Exported: results/final_v1/export_winner (seed 42).
