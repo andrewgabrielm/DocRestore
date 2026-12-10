@@ -24,3 +24,7 @@ results/**
 !results/final_v1/export_winner/**
 !results/final_v1/summary.txt
 results/**/__pycache__/
+# Sample pages derived from the Kaggle dataset stay local (not redistributed).
+results/**/example.png
+results/**/reload_example.png
+results/**/example_expected.npy

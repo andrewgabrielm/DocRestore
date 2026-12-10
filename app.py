@@ -20,7 +20,7 @@ st.caption('Clean up a document image and compare the results')
 st.write('DocRestore removes noise and background marks from printed documents with variational autoencoders (VAEs). The **Best VAE** is the winner of the full model comparison (notebook 05): a high-resolution-latent VAE whose latent code stays active. The two original models are shown for comparison: the Baseline VAE reconstructs the page; the Residual VAE predicts corrections to the original image.')
 st.subheader('How to use DocRestore')
 st.markdown('''
-1. Upload a PNG, JPG, TIFF or BMP image (up to 12 megapixels), or select **Use the exported validation example instead**. For a multipage TIFF, only the first page is used.
+1. Upload a PNG, JPG, TIFF or BMP image (up to 12 megapixels), or, where a sample page is available locally, select **Use the exported validation example instead**. For a multipage TIFF, only the first page is used.
 2. Click **Restore document** to compare the original with the Best VAE, Baseline VAE and Residual VAE images.
 3. Under **View a full document**, choose a version and fit the page on screen, or scroll at 100% or 200%. Use **Download PNG** to save a restored image.
 4. Click **Extract text from all versions** to run OCR, then compare the text tabs or use **Download text**. OCR reads English printed text from an image. Choose a page layout in the sidebar and extract again if you change it.
@@ -94,11 +94,11 @@ with st.sidebar:
 
 upload = st.file_uploader('Upload a document image', type=['png','jpg','jpeg','tif','tiff','bmp'])
 sample = next((p for p in [folder/'reload_example.png'] + ([winner_folder/'example.png'] if winner_folder else []) if p.is_file()), None)
-use_sample = st.checkbox('Use the exported validation example instead', value=False, disabled=sample is None)
+use_sample = sample is not None and st.checkbox('Use the exported validation example instead', value=False)
 raw = sample.read_bytes() if use_sample and sample else upload.getvalue() if upload else None
 if raw is None:
     clear_outputs()
-    st.info('Upload an image or select the validation example to begin.')
+    st.info('Upload an image or select the validation example to begin.' if sample else 'Upload a document image to begin.')
     st.stop()
 try:
     image = decode_image(raw)
