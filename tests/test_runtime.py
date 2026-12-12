@@ -1,10 +1,12 @@
-"""Exercise the existing exports without training or changing Phase 3 artifacts.
+"""Exercise docrestore_runtime with the real exports, without training anything.
 
+Covers the original two VAEs (results/<run>/export) and the winning VAE from
+notebook 05 (results/final_v1/export_winner). Needs local files that are not in
+Git: the sample pages in the export folders, data/raw, data/synthetic and Tesseract.
 Run from the project root:
-    .venv/bin/python -m unittest discover -s tests -p 'test_phase4_runtime.py' -v
+    .venv/bin/python -m unittest tests.test_runtime -v
 """
 import csv
-import hashlib
 import importlib.metadata
 import io
 import json
@@ -24,45 +26,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import docrestore_runtime as runtime
 
-EVIDENCE_DIR = ROOT / "results" / "phase4_verification"
-EVIDENCE = {"environment": {}, "exports": {}, "restorations": [], "ocr": {}}
-
-
-def write_json(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n")
-
-
-def record_outputs(source, folder, images, timings, save=False):
-    row = {
-        "source": str(source.relative_to(ROOT)),
-        "export": str(folder.relative_to(ROOT)),
-        "shape": list(images["original"].shape),
-        "timings_seconds": timings,
-        "output_sha256": {
-            name: hashlib.sha256(image.tobytes()).hexdigest()
-            for name, image in images.items()
-        },
-    }
-    if save:
-        dest = EVIDENCE_DIR / "restored" / (folder.parent.name + "_" + source.stem)
-        dest.mkdir(parents=True, exist_ok=True)
-        for name, image in images.items():
-            (dest / (name + ".png")).write_bytes(runtime.png_bytes(image))
-        row["saved_directory"] = str(dest.relative_to(ROOT))
-    EVIDENCE["restorations"].append(row)
-
-
-class Phase4RuntimeTests(unittest.TestCase):
+class RuntimeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.exports = runtime.discover_exports(ROOT)
         if not cls.exports:
-            raise AssertionError("No complete Phase 3 exports found")
+            raise AssertionError("No complete exports of the original VAEs found")
         cls.loaded = {folder: runtime.load_models(folder, "cpu") for folder in cls.exports}
         cls.primary = cls.exports[0]
         cls.example_path = cls.primary / "reload_example.png"
         cls.example = runtime.decode_image(cls.example_path.read_bytes())
+        cls.winner_folder = runtime.discover_winner(ROOT)[0]
+        cls.winner = runtime.load_winner(cls.winner_folder, "cpu")
 
     def assert_restoration(self, image, images, timings):
         self.assertEqual(set(images), {"original", "baseline", "residual"})
@@ -92,11 +67,9 @@ class Phase4RuntimeTests(unittest.TestCase):
         self.assertIn("eng", info["tesseract_languages"])
         self.assertTrue(info["tesseract_executable"])
         self.assertEqual((torch.tensor([2.0]) * 3).item(), 6.0)
-        EVIDENCE["environment"] = info
 
     def test_02_both_exports_load_exact_trained_weights(self):
         for folder, loaded in self.loaded.items():
-            EVIDENCE["exports"][str(folder.relative_to(ROOT))] = {}
             for name, item in loaded.items():
                 with self.subTest(export=folder.parent.name, model=name):
                     ckpt_path = folder / (name + "_vae.pt")
@@ -112,13 +85,6 @@ class Phase4RuntimeTests(unittest.TestCase):
                     self.assertEqual(ckpt["seed"], 42)
                     for key, value in model.state_dict().items():
                         torch.testing.assert_close(value, ckpt["model_state_dict"][key], rtol=0, atol=0)
-                    EVIDENCE["exports"][str(folder.relative_to(ROOT))][name] = {
-                        "parameters": item["params"], "trainable_parameters": trainable,
-                        "epoch": item["epoch"], "seed": item["seed"],
-                        "config": item["config"], "model_module": ckpt["model_module"],
-                        "inference_module": ckpt["inference_module"],
-                        "checkpoint_sha256": hashlib.sha256(ckpt_path.read_bytes()).hexdigest(),
-                    }
 
     def test_03_validation_example_cpu_each_export(self):
         for folder, loaded in self.loaded.items():
@@ -127,7 +93,6 @@ class Phase4RuntimeTests(unittest.TestCase):
                 image = runtime.decode_image(source.read_bytes())
                 images, timings = runtime.restore_all(image, loaded, "cpu")
                 self.assert_restoration(image, images, timings)
-                record_outputs(source, folder, images, timings, save=True)
 
     def test_04_all_unseen_competition_images_cpu(self):
         sources = sorted((ROOT / "data" / "raw" / "test").glob("*.png"))
@@ -137,7 +102,6 @@ class Phase4RuntimeTests(unittest.TestCase):
                 image = runtime.decode_image(source.read_bytes())
                 images, timings = runtime.restore_all(image, self.loaded[self.primary], "cpu")
                 self.assert_restoration(image, images, timings)
-                record_outputs(source, self.primary, images, timings, save=index < 3)
 
     def test_05_small_odd_images_and_repeatability(self):
         rng = np.random.default_rng(42)
@@ -211,8 +175,6 @@ class Phase4RuntimeTests(unittest.TestCase):
                 self.assertEqual(set(texts), set(images))
                 self.assertTrue(all(isinstance(text, str) for text in texts.values()))
                 self.assertTrue(texts["original"].strip())
-                EVIDENCE["ocr"][str(psm)] = {key: {"characters": len(value), "text": value}
-                                           for key, value in texts.items()}
 
     def test_10_invalid_export_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -257,7 +219,6 @@ class Phase4RuntimeTests(unittest.TestCase):
         for item in mps.values():
             self.assertEqual(next(item["model"].parameters()).device.type, "mps")
         sources = [self.example_path] + sorted((ROOT / "data/raw/test").glob("*.png"))[:2]
-        EVIDENCE["mps"] = []
         for source in sources:
             image = runtime.decode_image(source.read_bytes())
             cpu_images, _ = runtime.restore_all(image, self.loaded[self.primary], "cpu")
@@ -269,9 +230,6 @@ class Phase4RuntimeTests(unittest.TestCase):
                                      mps_images[name].astype(np.int16)).max())
                 self.assertLessEqual(max_diff, 2)
                 difference[name] = max_diff
-            EVIDENCE["mps"].append({"source": str(source.relative_to(ROOT)),
-                                    "timings_seconds": timings,
-                                    "cpu_max_absolute_uint8_difference": difference})
 
     def test_14_saved_clean_heldout_and_blurred_noisy_pages(self):
         run = self.primary.parent
@@ -293,7 +251,6 @@ class Phase4RuntimeTests(unittest.TestCase):
                 image = runtime.decode_image(source.read_bytes())
                 images, timings = runtime.restore_all(image, self.loaded[self.primary], "cpu")
                 self.assert_restoration(image, images, timings)
-                record_outputs(source, self.primary, images, timings)
 
     def test_15_runtime_matches_direct_exported_restoration(self):
         images, _ = runtime.restore_all(self.example, self.loaded[self.primary], "cpu")
@@ -310,32 +267,49 @@ class Phase4RuntimeTests(unittest.TestCase):
                 quantized = np.rint(np.clip(direct, 0, 1) * 255).astype(np.uint8)
                 np.testing.assert_array_equal(images[name], quantized)
 
-    def test_16_canonical_checkpoints_match_older_export_weights(self):
-        older = ROOT / "results" / "phase3_20261125_225728_849556" / "export"
-        self.assertIn(older, self.loaded)
-        EVIDENCE["canonical_checkpoints"] = {}
-        for name, item in self.loaded[older].items():
-            with self.subTest(model=name):
-                path = ROOT / "checkpoints" / (name + "_vae.pt")
-                checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-                self.assertFalse(checkpoint["smoke_only"])
-                self.assertEqual(checkpoint["config"], item["config"])
-                self.assertEqual(checkpoint["seed"], item["seed"])
-                self.assertEqual(checkpoint["epoch"], item["epoch"])
-                state = item["model"].state_dict()
-                self.assertEqual(set(checkpoint["model_state_dict"]), set(state))
-                for key, value in state.items():
-                    torch.testing.assert_close(value, checkpoint["model_state_dict"][key],
-                                               rtol=0, atol=0)
-                EVIDENCE["canonical_checkpoints"][name] = {
-                    "path": str(path.relative_to(ROOT)),
-                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-                    "matches_loaded_export": str(older.relative_to(ROOT)),
-                }
+    def test_16_winner_loads_and_reproduces_notebook_output(self):
+        item = self.winner
+        ckpt = torch.load(self.winner_folder / "winner_vae.pt", map_location="cpu", weights_only=True)
+        self.assertEqual(item["name"], "hires_lat8")
+        self.assertFalse(ckpt["smoke_only"])
+        self.assertFalse(item["model"].training)
+        self.assertEqual(item["params"], ckpt["params"])
+        for key, value in item["model"].state_dict().items():
+            torch.testing.assert_close(value, ckpt["state"][key], rtol=0, atol=0)
+        example = runtime.decode_image((self.winner_folder / "example.png").read_bytes())
+        cfg = item["config"]
+        out = item["restore"](example, item["model"], patch=cfg["patch_size"], stride=cfg["stride"],
+                              batch=32, device="cpu")
+        expected = np.load(self.winner_folder / "example_expected.npy")
+        self.assertEqual(out.shape, example.shape)
+        self.assertLess(float(np.abs(out - expected).max()), 1e-4)
 
+    def test_17_winner_restores_alongside_original_models(self):
+        loaded = {"best": self.winner, **self.loaded[self.primary]}
+        images, timings = runtime.restore_all(self.example, loaded, "cpu")
+        self.assertEqual(tuple(images), ("original", "best", "baseline", "residual"))
+        for name in ("best", "baseline", "residual"):
+            self.assertEqual(images[name].shape, self.example.shape)
+            self.assertEqual(images[name].dtype, np.uint8)
+            self.assertGreaterEqual(timings[name], 0)
+        repeat, _ = runtime.restore_all(self.example, loaded, "cpu")
+        np.testing.assert_array_equal(repeat["best"], images["best"])
 
-def tearDownModule():
-    write_json(EVIDENCE_DIR / "runtime_evidence.json", EVIDENCE)
+    def test_18_winner_smoke_and_bad_config_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            shutil.copy2(self.winner_folder / "docrestore_winner.py", folder)
+            ckpt = torch.load(self.winner_folder / "winner_vae.pt", weights_only=True)
+            ckpt["smoke_only"] = True
+            torch.save(ckpt, folder / "winner_vae.pt")
+            self.assertEqual(runtime.discover_winner(folder), [])
+            with self.assertRaisesRegex(ValueError, "smoke run"):
+                runtime.load_winner(folder)
+            ckpt["smoke_only"] = False
+            ckpt["config"]["pixel_range"] = [0, 255]
+            torch.save(ckpt, folder / "winner_vae.pt")
+            with self.assertRaisesRegex(ValueError, "pixel format"):
+                runtime.load_winner(folder)
 
 
 if __name__ == "__main__":

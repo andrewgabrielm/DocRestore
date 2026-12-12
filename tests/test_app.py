@@ -1,10 +1,15 @@
-"""Exercise the existing Streamlit app with real Phase 3 exports on CPU.
+"""Exercise the Streamlit app with the real exports on CPU: the winning VAE
+(results/final_v1/export_winner) plus the two original VAEs (results/<run>/export).
 
-Run: .venv/bin/python -m unittest discover -s tests -p test_phase4_app.py -v
+Needs local files that are not in Git: the sample pages in the export folders,
+data/raw/test and Tesseract.
+Run: .venv/bin/python -m unittest tests.test_app -v
 AppTest checks server-side widgets and download bytes; browser layout and the
 operating system's upload/download dialogs still need a browser check.
 """
 import base64
+import shutil
+import tempfile
 from html.parser import HTMLParser
 import io
 from pathlib import Path
@@ -17,13 +22,15 @@ import torch
 from streamlit.testing.v1 import AppTest
 from streamlit.runtime.memory_media_file_storage import MemoryMediaFileStorage
 
-from docrestore_runtime import discover_exports, restore_all
+from docrestore_runtime import discover_exports, discover_winner, restore_all
 
 
 ROOT = Path(__file__).resolve().parents[1]
+VERSIONS = ('original', 'best', 'baseline', 'residual')   # display order in the app
+MODELS = VERSIONS[1:]
 
 
-class Phase4AppTests(unittest.TestCase):
+class AppTests(unittest.TestCase):
     def setUp(self):
         self.storage = None
 
@@ -58,7 +65,7 @@ class Phase4AppTests(unittest.TestCase):
         self.assertIn('restoration', self.app.session_state)
 
     def extract(self):
-        self.widget('button', 'Extract text from all three versions').click().run()
+        self.widget('button', 'Extract text from all versions').click().run()
         self.assertHealthy()
         self.assertEqual(len(self.app.error), 0, [e.value for e in self.app.error])
         self.assertIn('ocr_result', self.app.session_state)
@@ -115,7 +122,7 @@ class Phase4AppTests(unittest.TestCase):
         self.assertIn('How to use DocRestore', headings)
         text = '\n'.join(element.value for element in self.app.markdown).lower()
         for term in ('upload', 'restore document', 'full document', 'ocr',
-                     'baseline', 'residual'):
+                     'best vae', 'baseline', 'residual'):
             self.assertIn(term, text)
         self.assertEqual(len(self.app.get('html')), 0)
 
@@ -125,9 +132,9 @@ class Phase4AppTests(unittest.TestCase):
         self.extract()
         images, timings = self.app.session_state['restoration']
         original_ocr = self.app.session_state['ocr_result']
-        self.assertEqual(self.widget('selectbox', 'Document to view').value, 'residual')
+        self.assertEqual(self.widget('selectbox', 'Document to view').value, 'best')
         self.assertEqual(self.widget('radio', 'View size').value, 'Fit whole page')
-        for name in ('original', 'baseline', 'residual'):
+        for name in VERSIONS:
             self.widget('selectbox', 'Document to view').select(name).run()
             for mode in ('Fit whole page', '100%', '200%'):
                 with self.subTest(version=name, mode=mode):
@@ -150,7 +157,7 @@ class Phase4AppTests(unittest.TestCase):
         self.restore()
         images, _ = self.app.session_state['restoration']
         np.testing.assert_array_equal(images['original'], page)
-        for name in ('original', 'baseline', 'residual'):
+        for name in VERSIONS:
             self.widget('selectbox', 'Document to view').select(name).run()
             for mode in ('Fit whole page', '100%', '200%'):
                 with self.subTest(version=name, mode=mode):
@@ -166,20 +173,21 @@ class Phase4AppTests(unittest.TestCase):
         self.assertNotIn('Export folder', [w.label for w in self.app.text_input])
         self.assertNotIn('Inference device', [w.label for w in self.app.selectbox])
         self.assertEqual(len(self.app.sidebar.success), 1)
-        self.assertIn('Both models loaded', self.app.sidebar.success[0].value)
+        self.assertIn('3 models loaded, including the winning VAE', self.app.sidebar.success[0].value)
         self.assertEqual(len(self.app.download_button), 0)
         self.assertEqual(len(self.app.info), 1)
         self.sample()
         self.assertEqual(self.app.session_state['input_key'][1], str(exports[0]))
+        self.assertEqual(self.app.session_state['input_key'][2], str(discover_winner(ROOT)[0]))
 
     def test_validation_restoration_and_png_download_payloads(self):
         self.sample()
         self.restore()
         images, timings = self.app.session_state['restoration']
-        self.assertEqual(tuple(images), ('original', 'baseline', 'residual'))
-        self.assertEqual(len(self.app.image), 6)
-        self.assertEqual(len(self.app.download_button), 2)
-        for name in ('baseline', 'residual'):
+        self.assertEqual(tuple(images), VERSIONS)
+        self.assertEqual(len(self.app.image), 2 * len(VERSIONS))   # comparison row + zoom row
+        self.assertEqual(len(self.app.download_button), len(MODELS))
+        for name in MODELS:
             self.assertGreater(timings[name], 0)
             download = self.app.download_button(key=f'png_{name}')
             with Image.open(io.BytesIO(self.media(download.proto.url))) as im:
@@ -198,7 +206,7 @@ class Phase4AppTests(unittest.TestCase):
         images, _ = self.app.session_state['restoration']
         h, w = images['original'].shape
         cw, ch = min(320, w), min(200, h)
-        for element, name in zip(self.app.image[-3:], images):
+        for element, name in zip(self.app.image[-len(VERSIONS):], images):
             with Image.open(io.BytesIO(self.media(element.value[0]))) as im:
                 # Apply the installed Streamlit preview's quality-100 JPEG
                 # encoding to the expected region before exact comparison.
@@ -215,9 +223,9 @@ class Phase4AppTests(unittest.TestCase):
         self.extract()
         psm, texts = self.app.session_state['ocr_result']
         self.assertEqual(psm, 6)
-        self.assertEqual(tuple(texts), ('original', 'baseline', 'residual'))
+        self.assertEqual(tuple(texts), VERSIONS)
         self.assertTrue(any(texts.values()), 'Real validation OCR should return some text')
-        self.assertEqual(len(self.app.tabs), 3)
+        self.assertEqual(len(self.app.tabs), len(VERSIONS))
         for name, text in texts.items():
             download = self.app.download_button(key=f'txt_{name}')
             self.assertEqual(self.media(download.proto.url).decode('utf-8'), text)
@@ -225,7 +233,7 @@ class Phase4AppTests(unittest.TestCase):
         self.assertHealthy()
         for psm in (3, 11):
             self.widget('selectbox', 'Page layout').select(psm).run()
-            self.assertEqual(len(self.app.code), 0)
+            self.assertEqual(len(self.app.tabs), 0)   # no OCR text shown
             self.assertTrue(any('Extract text again' in e.value for e in self.app.info))
             self.extract()
             self.assertEqual(self.app.session_state['ocr_result'][0], psm)
@@ -237,7 +245,7 @@ class Phase4AppTests(unittest.TestCase):
             self.assertHealthy()
             self.assertNotIn('Inference device', [w.label for w in self.app.selectbox])
             self.sample()
-            self.assertEqual(self.app.session_state['input_key'][2], 'cpu')
+            self.assertEqual(self.app.session_state['input_key'][3], 'cpu')
             self.restore()
             restore_spy.assert_called_once()
             image, loaded, device = restore_spy.call_args.args
@@ -297,22 +305,34 @@ class Phase4AppTests(unittest.TestCase):
             self.assertEqual(arr.shape, (13, 19))
         self.assertEqual(images['original'][0, 0], 255)
         self.assertEqual(images['original'][4, 3], 0)
-        self.assertFullDocument(images['residual'], 'Fit whole page')
+        self.assertFullDocument(images['best'], 'Fit whole page')
 
     def test_automatic_export_change_clears_previous_results(self):
         self.sample()
         self.restore()
-        exports = discover_exports(ROOT)
-        self.assertGreaterEqual(len(exports), 2)
-        # Simulate discovery returning a different newest complete bundle.
-        with patch('docrestore_runtime.discover_exports', return_value=[exports[1]]):
+        # Simulate discovery returning a different newest complete bundle (a copy).
+        with tempfile.TemporaryDirectory() as tmp:
+            other = Path(tmp).resolve() / 'export'
+            shutil.copytree(discover_exports(ROOT)[0], other, ignore=shutil.ignore_patterns('__pycache__'))
+            with patch('docrestore_runtime.discover_exports', return_value=[other]):
+                self.app.run()
+                self.assertHealthy()
+                self.assertNotIn('restoration', self.app.session_state)
+                self.assertNotIn('ocr_result', self.app.session_state)
+                self.assertEqual(self.app.session_state['input_key'][1], str(other))
+                self.restore()
+                self.assertEqual(len(self.app.sidebar.success), 1)
+
+    def test_missing_winner_falls_back_to_original_models(self):
+        with patch('docrestore_runtime.discover_winner', return_value=[]):
             self.app.run()
             self.assertHealthy()
-            self.assertNotIn('restoration', self.app.session_state)
-            self.assertNotIn('ocr_result', self.app.session_state)
-            self.assertEqual(self.app.session_state['input_key'][1], str(exports[1]))
+            self.assertEqual(len(self.app.sidebar.warning), 1)
+            self.sample()
             self.restore()
-            self.assertEqual(len(self.app.sidebar.success), 1)
+            images, _ = self.app.session_state['restoration']
+            self.assertEqual(tuple(images), ('original', 'baseline', 'residual'))
+            self.assertEqual(self.widget('selectbox', 'Document to view').value, 'residual')
 
     def test_missing_and_incomplete_automatic_exports_clear_results(self):
         self.sample()
@@ -328,7 +348,7 @@ class Phase4AppTests(unittest.TestCase):
             self.app.run()
             self.assertHealthy()
             self.assertEqual(len(self.app.error), 1)
-            self.assertTrue(self.app.error[0].value.startswith('Unable to load the Phase 3 export:'))
+            self.assertTrue(self.app.error[0].value.startswith('Unable to load the model exports:'))
             self.assertOutputsCleared()
 
     def test_restoration_error_clears_previous_success(self):
@@ -348,13 +368,13 @@ class Phase4AppTests(unittest.TestCase):
         self.restore()
         self.extract()
         with patch('docrestore_runtime.run_ocr', side_effect=RuntimeError('test OCR failure')):
-            self.widget('button', 'Extract text from all three versions').click().run()
+            self.widget('button', 'Extract text from all versions').click().run()
         self.assertHealthy()
         self.assertTrue(any('test OCR failure' in e.value for e in self.app.error))
         self.assertNotIn('ocr_result', self.app.session_state)
         self.assertIn('restoration', self.app.session_state)
-        self.assertEqual(len(self.app.code), 0)
-        self.assertEqual(len(self.app.download_button), 2)
+        self.assertEqual(len(self.app.tabs), 0)   # no OCR text shown
+        self.assertEqual(len(self.app.download_button), len(MODELS))
 
 
 if __name__ == '__main__':
