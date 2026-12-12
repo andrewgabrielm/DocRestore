@@ -235,6 +235,7 @@ DocRestore/
 │
 ├── docs/
 │   ├── REPORT.md                   # Full technical report
+│   ├── DocRestore_Report.docx      # The same report as a Word document (with figures)
 │   ├── architecture_comparison.png # Diagram: baseline, residual, final and heteroscedastic VAE
 │   └── architecture_vae_vs_residual_vae.png   # Illustration of the two original VAEs
 │
@@ -280,6 +281,7 @@ DocRestore/
 | `notebooks/01_docrestore_final.ipynb` | Stage 1: baseline vs residual VAE (single seed), with exports for the app |
 | `notebooks/05_final.ipynb` | Stages 2–5 in one self-contained notebook: every model, every experiment, winner export |
 | `docs/REPORT.md` | Full technical report |
+| `docs/DocRestore_Report.docx` | Word version of the technical report in college project-report format (about 39 pages: title page, abstract, contents, lists of figures and tables, numbered chapters, references) |
 | `docs/architecture_comparison.png` | Diagram comparing the baseline, residual, final and heteroscedastic VAEs |
 | `docs/architecture_vae_vs_residual_vae.png` | Illustration of the two original VAEs |
 | `data/splits.json`, `data/manifests/` | Saved duplicate-aware split and data audit (the images themselves are not in Git) |

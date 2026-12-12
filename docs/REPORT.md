@@ -45,7 +45,7 @@ Pixels are grayscale values in [0, 1]. Tensor shapes are channels × height × w
 11. [Reproducibility](#11-reproducibility)
 12. [Limitations](#12-limitations)
 13. [Conclusions](#13-conclusions)
-14. [Related work](#14-related-work)
+14. [Related work and references](#14-related-work-and-references)
 
 ---
 
@@ -686,17 +686,35 @@ The tests need local files that are not in Git (the Kaggle data, the generated O
 
 The winning VAE is exported and runs in the Streamlit app alongside the two original models, ready for Streamlit Community Cloud.
 
-## 14. Related work
+## 14. Related work and references
 
-DocRestore combines established techniques:
+DocRestore combines established techniques. Numbers in square brackets refer to the reference list below.
 
-- **Residual learning for denoising:** DnCNN, Zhang et al., 2017; ResNet, He et al., 2016.
-- **VAEs:** Kingma & Welling, 2014.
-- **Posterior collapse with powerful decoders:** Bowman et al., 2016; Chen et al., 2017.
-- **Free bits:** Kingma et al., 2016.
-- **Conditional VAEs:** Sohn et al., 2015.
-- **The Probabilistic U-Net:** Kohl et al., 2018.
-- **High-resolution hierarchical VAEs:** NVAE, Vahdat & Kautz, 2020; VDVAE, Child, 2021.
-- **Heteroscedastic regression:** Kendall & Gal, 2017.
+- **Residual learning for denoising:** DnCNN [1]; ResNet [2].
+- **VAEs:** the original variational autoencoder [3].
+- **Posterior collapse with powerful decoders:** [4], [5].
+- **Free bits:** [6].
+- **Conditional VAEs:** [7].
+- **The Probabilistic U-Net:** [8].
+- **High-resolution hierarchical VAEs:** NVAE [9]; VDVAE [10].
+- **Heteroscedastic regression:** [11].
 
-The project's contribution is the controlled comparison under one protocol, the explicit check that the VAE's latent is used, and OCR-level evaluation (including number accuracy) on a fresh holdout. Check these citations against the original papers before relying on them.
+The project's contribution is the controlled comparison under one protocol, the explicit check that the VAE's latent is used, and OCR-level evaluation (including number accuracy) on a fresh holdout.
+
+### References
+
+1. K. Zhang, W. Zuo, Y. Chen, D. Meng and L. Zhang, "Beyond a Gaussian denoiser: residual learning of deep CNN for image denoising," *IEEE Transactions on Image Processing*, vol. 26, no. 7, 2017.
+2. K. He, X. Zhang, S. Ren and J. Sun, "Deep residual learning for image recognition," in *Proc. IEEE Conference on Computer Vision and Pattern Recognition (CVPR)*, 2016.
+3. D. P. Kingma and M. Welling, "Auto-encoding variational Bayes," in *Proc. International Conference on Learning Representations (ICLR)*, 2014.
+4. S. R. Bowman, L. Vilnis, O. Vinyals, A. Dai, R. Jozefowicz and S. Bengio, "Generating sentences from a continuous space," in *Proc. SIGNLL Conference on Computational Natural Language Learning (CoNLL)*, 2016.
+5. X. Chen, D. P. Kingma, T. Salimans, Y. Duan, P. Dhariwal, J. Schulman, I. Sutskever and P. Abbeel, "Variational lossy autoencoder," in *Proc. ICLR*, 2017.
+6. D. P. Kingma, T. Salimans, R. Jozefowicz, X. Chen, I. Sutskever and M. Welling, "Improved variational inference with inverse autoregressive flow," in *Advances in Neural Information Processing Systems (NeurIPS)*, 2016.
+7. K. Sohn, H. Lee and X. Yan, "Learning structured output representation using deep conditional generative models," in *Advances in Neural Information Processing Systems (NeurIPS)*, 2015.
+8. S. A. A. Kohl, B. Romera-Paredes, C. Meyer, J. De Fauw, J. R. Ledsam, K. H. Maier-Hein, S. M. A. Eslami, D. J. Rezende and O. Ronneberger, "A probabilistic U-Net for segmentation of ambiguous images," in *Advances in Neural Information Processing Systems (NeurIPS)*, 2018.
+9. A. Vahdat and J. Kautz, "NVAE: a deep hierarchical variational autoencoder," in *Advances in Neural Information Processing Systems (NeurIPS)*, 2020.
+10. R. Child, "Very deep VAEs generalize autoregressive models and can outperform them on images," in *Proc. ICLR*, 2021.
+11. A. Kendall and Y. Gal, "What uncertainties do we need in Bayesian deep learning for computer vision?" in *Advances in Neural Information Processing Systems (NeurIPS)*, 2017.
+12. Kaggle, "Denoising Dirty Documents" (competition dataset), https://www.kaggle.com/c/denoising-dirty-documents.
+13. R. Smith, "An overview of the Tesseract OCR engine," in *Proc. International Conference on Document Analysis and Recognition (ICDAR)*, 2007.
+
+The reference details were written from memory of the original publications. Check titles, authors, venues and years against the sources before submitting this report.
