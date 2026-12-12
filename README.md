@@ -1,168 +1,226 @@
 # DocRestore
 
-DocRestore cleans up degraded images of printed documents (blur, noise, stains, background marks) with variational autoencoders (VAEs), and checks whether the cleaned pages are easier to read for OCR.
+**Cleaning up blurry, noisy or stained document images with AI, and checking that the text becomes easier to read.**
 
-The project started as a controlled comparison of two small VAEs. It grew into a comparison of 14 approaches, which showed why the original VAEs lose thin strokes and why a common fix makes a VAE stop using its latent code. It ends with a VAE design that fixes both problems. That winning VAE is exported and runs in a Streamlit app next to the two original models.
+## The idea in one minute
 
-The full technical write-up, with every model, metric and result, is in **[docs/REPORT.md](docs/REPORT.md)**.
+Scanned or photographed pages are often blurry, speckled with noise or marked with stains. That makes them hard to read, for people and for OCR software (programs that turn a picture of text into real text).
+
+DocRestore trains small neural networks to look at a damaged page and produce a clean one. The networks used are called **variational autoencoders (VAEs)**.
+
+The project compared 14 different designs and kept the best one. Here is how the best one does on 30 new test pages, compared with the first design the project started from:
+
+| | First design (Residual VAE) | **Final model** |
+|---|---:|---:|
+| Sharpness of the image (PSNR, higher is better) | 25.8 dB | **29.0 dB** |
+| Letters OCR reads wrongly | 6.4% | **4.5%** |
+| Numbers OCR reads correctly | 81.8% | **86.7%** |
+
+You can try it yourself in the [Streamlit app](#7-the-app): upload a page and see the original and three restored versions side by side.
+
+> 📄 **Want the full details?** The [technical report (docs/REPORT.md)](docs/REPORT.md) covers the data, every model's layers, all evaluation methods, every result table (including the negative ones), the export, the app and the tests. This README is the short version.
 
 ## Contents
 
-- [What was done](#what-was-done)
-- [The models](#the-models)
-- [How the winner was chosen](#how-the-winner-was-chosen)
-- [Results](#results)
-- [The app](#the-app)
-- [Run it yourself](#run-it-yourself)
-- [Repository layout](#repository-layout)
-- [Limitations](#limitations)
+1. [Terms explained simply](#1-terms-explained-simply)
+2. [How a VAE restores a page](#2-how-a-vae-restores-a-page)
+3. [How the project developed](#3-how-the-project-developed)
+4. [The four main models](#4-the-four-main-models)
+5. [How the final model was chosen](#5-how-the-final-model-was-chosen)
+6. [Results](#6-results)
+7. [The app](#7-the-app)
+8. [Run it yourself](#8-run-it-yourself)
+9. [What we learned](#9-what-we-learned)
+10. [Project structure](#10-project-structure)
+11. [Limitations](#11-limitations)
 
-## What was done
+**Where to go deeper:** [data and split](docs/REPORT.md#3-data) · [training setup](docs/REPORT.md#4-shared-pipeline) · [every model's layers](docs/REPORT.md#5-models) · [evaluation methods](docs/REPORT.md#6-evaluation-methods) · [all results](docs/REPORT.md#7-results) · [uncertainty](docs/REPORT.md#8-uncertainty) · [export, app and deployment](docs/REPORT.md#9-export-app-and-deployment) · [tests](docs/REPORT.md#10-testing) · [limitations](docs/REPORT.md#12-limitations)
 
-The work ran in five stages. All the code for stages 2–5 now lives in one notebook, [notebooks/05_final.ipynb](notebooks/05_final.ipynb).
+## 1. Terms explained simply
 
-1. **Baseline vs residual VAE** ([notebooks/01_docrestore_final.ipynb](notebooks/01_docrestore_final.ipynb)). Two VAEs of identical size (6,361 parameters) were trained on the same data. The *baseline* redraws the whole page; the *residual* VAE predicts a correction that is added to the input. The residual VAE won on every image metric (test gradient MAE 0.0472 vs 0.0521, PSNR 20.91 vs 19.14 dB). Both models, however, erased thin character strokes (for example `e` became `c`).
-2. **Architecture ablation.** Why are strokes lost? The original VAEs compress a 128 × 128 patch into a 32 × 32 latent. Adding a full-resolution convolution branch fixed the stroke loss: validation gradient MAE fell from 0.0522 to about 0.041. But in all 18 such runs **the VAE stopped using its latent**: swapping latent codes between pages changed nothing (*posterior collapse*). The branch did all the work, so the model was effectively a plain CNN.
-3. **VAEs that keep their latent.** The project had to stay a VAE, so three designs were tried that force the latent to do real work:
-   - **High-resolution-latent VAE (`hires_lat8`):** no bypass branch, a single downsampling step (latent 8 × 64 × 64) and dilated full-resolution layers.
-   - **Conditional VAE (`cvae`):** the encoder sees the clean page during training.
-   - **Free bits + branch dropout (`detail_fb`):** the collapse-prone design, regularised to keep the latent in use.
-4. **Heteroscedastic VAE (`hires_het`).** `hires_lat8` was extended to also predict a per-pixel variance, trained with a Gaussian likelihood, to try to obtain calibrated uncertainty.
-5. **Final comparison and export** ([notebooks/05_final.ipynb](notebooks/05_final.ipynb)). All 14 approaches were trained with 3 seeds each under identical conditions. A selection rule fixed in advance picked the winner, which was evaluated on a freshly generated holdout set, exported and added to the app. The app was then prepared for Streamlit Community Cloud.
+| Term | In plain words |
+|---|---|
+| **Neural network** | A program that learns a task from examples instead of following hand-written rules. |
+| **VAE** | A neural network built from two halves. The *encoder* squeezes the input into a short summary; the *decoder* rebuilds an output from that summary. |
+| **Latent code (`z`)** | The short summary in the middle of the VAE. The decoder only sees this, not the original picture. |
+| **Patch** | A 128 × 128 pixel square cut from a page. The models work on patches, then the results are stitched into a full page. |
+| **Residual** | Instead of redrawing the page, the model predicts a *correction* (what to fix) and adds it to the original. |
+| **Posterior collapse** | A VAE failure: the decoder learns to ignore the summary `z`. The model still works, but it is no longer really using the VAE idea. |
+| **Latent swap test** | The project's check for that failure. Give a patch the summary from a different page. If the result barely changes (ratio under 1.10), the summary is being ignored. |
+| **PSNR** | How close the restored page is to the perfect clean page, in decibels. Higher is better. |
+| **Gradient MAE** | The error on edges and strokes. Lower is better. This was the main score for choosing models. |
+| **OCR** | Software that reads text from an image. Here, Tesseract. |
+| **CER / WER** | The share of characters / words OCR gets wrong. Lower is better. |
+| **Number accuracy** | The share of numbers on the page that OCR reads exactly. |
 
-## The models
+## 2. How a VAE restores a page
 
-All models restore 128 × 128 grayscale patches; full pages are processed as overlapping tiles. All VAEs are trained with `MSE + 0.001 × KL`, except where noted.
+Think of it as a messenger game:
 
-| Model | Type | Parameters | Idea |
-|---|---|---:|---|
-| `baseline` | VAE | 6,361 | Encoder → 4 × 32 × 32 latent → decoder draws the page (sigmoid output) |
-| `residual` | VAE | 6,361 | Same network, but output = input + tanh(correction) |
-| `cnn` | CNN (control) | 4,945 | Four dilated 3 × 3 convolutions at full resolution, residual output, no latent |
-| `detail` (+5 variants) | VAE + bypass | 6,324–15,225 | Residual VAE plus a full-resolution CNN branch; variants: size-matched, U-Net skip, 8-channel latent, resize-convolution, gated output |
-| `detail_fb` | VAE + bypass | 6,324 | Size-matched `detail` with free bits, KL warm-up and random branch dropout |
-| `hires_lat4` / **`hires_lat8`** | VAE | 8,441 / **9,601** | One downsampling step, dilated full-resolution layers, latent 4 or 8 × 64 × 64, no bypass |
-| `hires_het` | VAE | 9,746 | `hires_lat8` that also predicts per-pixel variance (Gaussian NLL loss) |
-| `cvae` | Conditional VAE | 10,953 | Posterior q(z \| degraded, clean) in training, learned prior p(z \| degraded) at inference, plus a CNN branch |
+1. **The encoder** looks at a blurry patch and writes a short summary of it (the latent code `z`).
+2. **The decoder** only gets that summary, and has to produce the clean patch.
+3. **Training:** the model sees thousands of damaged patches paired with their clean versions. It is rewarded for matching the clean one (the *MSE* term) and for keeping its summaries tidy (the *KL* term).
 
-![Baseline VAE versus residual VAE](docs/architecture_vae_vs_residual_vae.png)
+Two things decide how good the result is:
 
-**Why `hires_lat8` works:** it has no path around the latent apart from the residual "input + correction". Every correction must therefore be decoded from `z`, so the latent cannot collapse. Downsampling only once (128 → 64), instead of twice (128 → 32), keeps the stroke detail the original VAEs lost.
+- **How much the summary loses.** If the summary is too small, thin strokes (like the bar of an `e`) disappear. The original models shrank each patch 4× and lost strokes.
+- **Whether the decoder really uses the summary.** If the decoder gets a shortcut to the picture, it can ignore the summary entirely (posterior collapse).
 
-## How the winner was chosen
+The final model fixes both: it has a larger, sharper summary and no shortcut around it.
 
-The rule was written into the notebook before any results were looked at:
+## 3. How the project developed
 
-1. **The latent must be in use.** The *latent swap test* decodes each patch with the latent code of a patch from a different page. If the error rises by at least 10% (swap ratio ≥ 1.10) in **every** seed, the VAE uses its latent.
-2. Among the VAEs that pass, the one with the **lowest mean validation gradient MAE** (3 seeds) wins, and its best seed is exported.
+Each step answered a problem found in the previous one.
 
-| Model | Min swap ratio (3 seeds) | Latent used? | Validation gradient MAE ↓ |
-|---|---:|:---:|---:|
-| `detail`, `detail_skip`, `detail_gate`, `detail_resize`, `detail_lat8`, `detail_small` | 1.00 | no | 0.0407–0.0428 |
-| `cvae` | 1.00 | no | 0.0409 |
-| **`hires_lat8`** | **5.25** | **yes** | **0.0408** |
-| `hires_lat4` | 5.33 | yes | 0.0414 |
-| `detail_fb` | 1.18 | yes (weakly) | 0.0424 |
-| `residual` | 2.44 | yes | 0.0522 |
-| `hires_het` | 1.74 | yes | 0.0542 |
-| `baseline` | 4.65 | yes | 0.0584 |
-| `cnn` (control, not a VAE) | – | – | 0.0410 |
+| Step | Question | What we found |
+|---|---|---|
+| **1. Two simple VAEs** ([notebook 01](notebooks/01_docrestore_final.ipynb)) | Is it better to predict a correction than to redraw the page? | **Yes.** The residual VAE beat the baseline at the same size. But both lost thin strokes (`e` became `c`). |
+| **2. Finding the cause** | Why are strokes lost? | The 4× shrinking. Adding a sharp side-path fixed strokes, but the VAE then ignored its summary in all 18 runs (posterior collapse). |
+| **3. Fixing both problems** | Can a VAE keep strokes and use its summary? | **Yes:** the high-resolution VAE shrinks only once and has no side-path. A conditional VAE and a regularised version were also tried and did not work as well. |
+| **4. Adding "how unsure am I?"** | Can the model flag pixels it is unsure about? | The heteroscedastic VAE adds an uncertainty output. It was the most informative, but its restorations got worse. |
+| **5. Final comparison** ([notebook 05](notebooks/05_final.ipynb)) | Which VAE is best, fairly measured? | All 14 designs were trained 3 times each. A rule fixed beforehand chose the winner, which was tested on fresh pages and put into the app. |
 
-**Winner: `hires_lat8`**, seed 42 (9,601 parameters). It matches the plain CNN (0.0408 vs 0.0410) while remaining a working VAE.
+All code for steps 2–5 is in one notebook: [notebooks/05_final.ipynb](notebooks/05_final.ipynb).
 
-## Results
+## 4. The four main models
 
-**Fresh holdout benchmark.** 30 newly generated invoice-style pages with exact transcripts, under four conditions: mild, moderate and severe blur + noise, and stains (a condition never seen in training). The holdout was used once, after the winner was chosen. Model numbers are means over 3 seeds; OCR uses Tesseract (`--psm 6`).
+![The four main VAEs: baseline, residual, high-resolution and heteroscedastic](docs/architecture_comparison.png)
 
-| Method | PSNR (dB) ↑ | SSIM ↑ | CER ↓ | WER ↓ | Number accuracy ↑ |
+Orange bold text in the diagram marks what changed from the row above.
+
+**1. Baseline VAE.** The encoder shrinks the patch twice (128 → 64 → 32 pixels) into a small summary, and the decoder redraws the whole patch from it. Thin strokes do not survive the shrinking.
+
+**2. Residual VAE.** It has exactly the same layers. The only change is the green shortcut: the decoder now predicts a *correction* that is added to the original patch. The model has the same size, but works better because it only describes what to change.
+
+**3. High-resolution VAE (the final model).** It keeps the shortcut from model 2 and changes the middle:
+- **Shrinks once instead of twice.** The summary has 8 × 64 × 64 values, instead of 4 × 32 × 32. It can carry stroke detail.
+- **Adds "sharp" layers** at full resolution, before shrinking and after growing again, so each pixel can look at its surroundings.
+- **Has no extra path around the summary.** Every correction must come through `z`, so the summary stays in use.
+
+**4. Heteroscedastic VAE.** It is model 3 with a second output: for every pixel, how unsure the model is (the red *variance map*). It is trained with a different loss that rewards honest doubt. The catch: the model can excuse hard pixels by saying "I'm unsure" instead of fixing them, so its restorations are worse than model 3's.
+
+| | 1 Baseline | 2 Residual | **3 High-res (final)** | 4 Heteroscedastic |
+|---|---|---|---|---|
+| Output | redrawn page | input + correction | input + correction | input + correction **+ variance map** |
+| Shrinks | 2 times (128 → 32) | 2 times | **1 time (128 → 64)** | 1 time |
+| Summary `z` size | 4 × 32 × 32 | 4 × 32 × 32 | **8 × 64 × 64** | 8 × 64 × 64 |
+| Sharp full-resolution layers | none | none | **4** | 4 |
+| Parameters (the model's size) | 6,361 | 6,361 | 9,601 | 9,746 |
+| Uses its summary? (swap ratio, 1.10+ means yes) | yes (4.65) | yes (2.44) | **yes (5.25)** | yes (1.74) |
+| Edge error on validation pages ↓ | 0.0584 | 0.0522 | **0.0408** | 0.0542 |
+
+**Other designs that were tried** (details in [the report](docs/REPORT.md#5-models)):
+
+| Design | What it is | Outcome |
+|---|---|---|
+| Plain CNN | Not a VAE: a simple network with no summary | As good as the final model. A real VAE costs nothing in quality. |
+| Detail VAEs (6 versions) | Residual VAE plus a sharp side-path | Good pictures, but the summary was **ignored** |
+| Free-bits VAE | Detail VAE with tricks to force use of the summary | Summary used only weakly; worse results |
+| Conditional VAE | Sees the clean page while training | Good pictures, but the summary was ignored at test time |
+
+## 5. How the final model was chosen
+
+The rule was written down before any results were seen:
+
+1. **It has to be a real VAE:** the latent swap ratio must be at least 1.10 for all three training runs.
+   - **Passed:** the high-resolution VAE (two sizes), the free-bits VAE, the residual VAE, the heteroscedastic VAE, the baseline VAE.
+   - **Failed:** all six detail VAEs and the conditional VAE.
+2. **Of those, the lowest edge error on the validation pages wins.** The high-resolution VAE scored 0.0408; the next best was 0.0414.
+
+The best of its three training runs was exported. The plain CNN scored 0.0410 but is not a VAE, so it could not win.
+
+## 6. Results
+
+The final test used **30 newly generated invoice-style pages**, each with a known correct text. They were damaged in four ways: mild, moderate and severe blur plus noise, and **stains** (never seen in training). These pages were used once, after the winner was fixed. Model scores are averages over 3 training runs. OCR was done with Tesseract.
+
+| Method | PSNR (dB) ↑ | SSIM ↑ | Letters wrong ↓ | Words wrong ↓ | Numbers right ↑ |
 |---|---:|---:|---:|---:|---:|
-| No restoration | 19.59 | 0.714 | 14.7% | 24.7% | 75.2% |
-| Median background removal (classical) | 23.82 | 0.923 | 8.6% | 19.2% | 80.0% |
+| Damaged page, untouched | 19.59 | 0.714 | 14.7% | 24.7% | 75.2% |
+| Classic background removal | 23.82 | 0.923 | 8.6% | 19.2% | 80.0% |
 | Baseline VAE | 24.62 | 0.943 | 7.0% | 17.9% | 81.5% |
 | Residual VAE | 25.82 | 0.963 | 6.4% | 16.8% | 81.8% |
-| Plain CNN (control) | 28.84 | 0.974 | 4.7% | 12.9% | 86.8% |
-| `cvae` (latent unused) | 29.22 | 0.975 | 4.4% | 11.9% | 87.2% |
-| `hires_het` | 24.16 | 0.936 | 7.9% | 17.9% | 80.8% |
-| **`hires_lat8` (winner)** | **28.97** | **0.979** | **4.5%** | **12.7%** | **86.7%** |
+| Heteroscedastic VAE | 24.16 | 0.936 | 7.9% | 17.9% | 80.8% |
+| Plain CNN (not a VAE) | 28.84 | 0.974 | 4.7% | 12.9% | 86.8% |
+| Conditional VAE (ignores its summary) | 29.22 | 0.975 | 4.4% | 11.9% | 87.2% |
+| **High-resolution VAE (final)** | **28.97** | **0.979** | **4.5%** | **12.7%** | **86.7%** |
 
-Paired page-bootstrap 95% confidence intervals for the winner:
+**How sure are we?** The ranges below are 95% confidence intervals, found by re-drawing the 30 pages many times. A range that does not include zero means the difference is real.
 
-- **vs the residual VAE:**
-  - PSNR: **+3.14 dB** [2.97, 3.32]
-  - CER: **−1.9 points** [−2.3, −1.4]
-  - Number accuracy: **+4.9 points** [3.7, 6.2]
-- **vs the plain CNN:**
-  - PSNR: +0.13 dB [0.07, 0.19]
-  - CER: −0.13 points [−0.26, 0.00]
-  - Number accuracy: −0.08 points [−0.61, +0.44]
+- **Final model vs the residual VAE:** clearly better.
+  - Image sharpness (PSNR): **+3.14 dB** (range 2.97 to 3.32)
+  - Letters read wrongly: **1.9 points fewer** (range 1.4 to 2.3 fewer)
+  - Numbers read correctly: **+4.9 points** (range 3.7 to 6.2)
+- **Final model vs the plain CNN:** a tie, so it costs nothing in quality to use a real VAE.
 
-  In practice the two are tied.
+**Where it still struggles:** heavy blur. Even the best models misread about 17% of letters on severely blurred pages.
 
-**Main findings**
+## 7. The app
 
-1. Predicting a correction beats redrawing the page (residual > baseline in every seed).
-2. The original 4× downsampling erases thin strokes.
-3. A full-resolution bypass fixes restoration but makes the VAE ignore its latent (posterior collapse).
-4. A high-resolution latent with dilated full-resolution layers fixes both: it restores as well as a CNN while the latent stays in use.
-5. Uncertainty from sampling the VAE is **not** reliable. No model passed the calibration test. The sampled spread of `hires_lat8` is far smaller than its real errors. `hires_het` came closest: its uncertainty bands contained the true value for 76% of the wrong pixels, but the bands were too wide overall.
+[app.py](app.py) is a Streamlit web app (helpers: [docrestore_runtime.py](docrestore_runtime.py)). Upload a page and it restores it with three models: the **final model** and the two original VAEs.
 
-Severe blur remains hard: about 17% CER for every strong model. On mildly degraded pages, restoration slightly increases OCR errors (0.04% vs 0.01%).
+What you can do:
+- Compare the original and three restorations side by side.
+- View any version full-size, or zoom into the same spot in all of them.
+- Run OCR on each version and download the images and text.
 
-## The app
+Uploads can be up to 12 megapixels. It runs on a normal CPU, and uploads are never used to train the models. If the final model's file is missing, the app uses only the two originals.
 
-[app.py](app.py) is a Streamlit app that restores an uploaded page with three models side by side:
+**Put it online (Streamlit Community Cloud).** The repository is ready:
+- `requirements.txt` lists the small set of packages the app needs.
+- `packages.txt` installs the OCR program.
+- The model files (about 100 KB) are included.
 
-- **Best VAE (`hires_lat8`):** the notebook 05 winner, loaded from `results/final_v1/export_winner/`.
-- **Baseline VAE and Residual VAE:** the original models from notebook 01, loaded from `results/<run>/export/`.
-
-You can compare the four versions (original plus three restorations), view any page full-size, zoom into the same region in all of them, run OCR on each, and download images and text. Uploads are up to 12 megapixels, run on CPU, and never train the models. If the winner export is missing, the app falls back to the two original models. [docrestore_runtime.py](docrestore_runtime.py) loads the exports, decodes images, runs tiled inference and OCR.
-
-**Deploying to Streamlit Community Cloud.** The repository is ready to deploy:
-
-- `requirements.txt` lists only the app's packages, with CPU-only PyTorch.
-- `packages.txt` installs Tesseract.
-- The model files (about 100 KB) are committed.
-
-To deploy:
-
-1. On share.streamlit.io, create an app from this repository.
+Steps:
+1. Go to share.streamlit.io and create an app from this repository.
 2. Choose branch `main` and main file `app.py`.
 3. Under advanced settings, choose Python 3.11.
 
-The sample pages derived from the Kaggle dataset are not committed. In the hosted app, visitors therefore upload their own page.
+The sample pages from the Kaggle dataset are not in the repository, so visitors upload their own page.
 
-## Run it yourself
+## 8. Run it yourself
 
-**Environment.** This was tested with Python 3.11.6 on macOS (Apple silicon) and Tesseract 5.5.4.
+**Setup** (tested with Python 3.11.6 on a Mac with Apple silicon, and Tesseract 5.5.4):
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-dev.txt   # notebooks, app and tests
-brew install tesseract                                    # OCR engine (needs the 'eng' language)
+brew install tesseract                                    # OCR program (needs English)
 ```
 
-**App:**
+**Start the app:**
 
 ```bash
 .venv/bin/python -m streamlit run app.py
 ```
 
-**Notebooks.** Put the Kaggle *Denoising Dirty Documents* data in `data/raw/train`, `data/raw/train_cleaned` and `data/raw/test`, then run:
+**Run the notebooks.** First put the Kaggle *Denoising Dirty Documents* data in `data/raw/train`, `data/raw/train_cleaned` and `data/raw/test`. Then open:
 
-- `notebooks/01_docrestore_final.ipynb`: the original two-model study, which creates the baseline and residual exports.
-- `notebooks/05_final.ipynb`: the complete pipeline.
-  - **Steps:** data audit and split, all 14 models × 3 seeds, latent test, winner selection, OCR and holdout benchmarks, uncertainty, export, summary.
-  - **`REUSE_CHECKPOINTS = True`:** reuses matching trained checkpoints from earlier local runs.
-  - **`SMOKE_ONLY = True`:** a quick one-epoch pipeline check whose numbers mean nothing.
-  - **Run time:** training everything from scratch takes about 3 hours on an Apple-silicon laptop.
+- **`notebooks/01_docrestore_final.ipynb`:** step 1, baseline vs residual. It creates the two original models used by the app.
+- **`notebooks/05_final.ipynb`:** steps 2–5, the whole comparison.
+  - **It runs:** data checks and split, all 14 designs × 3 runs, the latent swap test, winner selection, OCR and test-page benchmarks, uncertainty tests, export and a summary.
+  - **`REUSE_CHECKPOINTS = True`:** reuses saved models from earlier runs.
+  - **`SMOKE_ONLY = True`:** a quick one-epoch check that the code runs. Its numbers mean nothing.
+  - **Time:** about 3 hours from scratch on an Apple-silicon laptop.
 
-**Tests** (35 in total; they need the local data, the export folders and Tesseract):
+**Run the tests** (35 tests; they need the local data, the model files and Tesseract):
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-## Repository layout
+## 9. What we learned
+
+1. **Predict the correction, not the whole page.** The residual VAE beat the baseline in every run.
+2. **Shrinking too much erases text.** The original 4× shrink lost thin strokes.
+3. **A shortcut around the summary breaks the VAE.** A sharp side-path fixed the strokes, but the model then ignored `z`. Good-looking results can hide this, which is why the latent swap test is needed.
+4. **A big, sharp summary fixes both problems.** The final model matches a plain CNN while still really using `z`.
+5. **The VAE's randomness is not yet a trustworthy "confidence" signal.**
+   - **Final model:** the spread of its random outputs is far smaller than its real mistakes.
+   - **Heteroscedastic VAE:** it flagged 76% of the wrong pixels, but its doubt was too broad to count as calibrated.
+
+On lightly damaged pages, OCR is already almost perfect, and restoration adds a few errors (0.01% → 0.04%).
+
+## 10. Project structure
 
 Items marked *(local)* are not in Git: they are created when you run the notebooks, or you supply them yourself (the Kaggle data).
 
@@ -177,7 +235,8 @@ DocRestore/
 │
 ├── docs/
 │   ├── REPORT.md                   # Full technical report
-│   └── architecture_vae_vs_residual_vae.png   # Diagram of the two original VAEs
+│   ├── architecture_comparison.png # Diagram: baseline, residual, final and heteroscedastic VAE
+│   └── architecture_vae_vs_residual_vae.png   # Illustration of the two original VAEs
 │
 ├── notebooks/
 │   ├── 01_docrestore_final.ipynb   # Stage 1: baseline vs residual VAE; exports both for the app
@@ -221,7 +280,8 @@ DocRestore/
 | `notebooks/01_docrestore_final.ipynb` | Stage 1: baseline vs residual VAE (single seed), with exports for the app |
 | `notebooks/05_final.ipynb` | Stages 2–5 in one self-contained notebook: every model, every experiment, winner export |
 | `docs/REPORT.md` | Full technical report |
-| `docs/architecture_vae_vs_residual_vae.png` | Diagram of the two original VAEs |
+| `docs/architecture_comparison.png` | Diagram comparing the baseline, residual, final and heteroscedastic VAEs |
+| `docs/architecture_vae_vs_residual_vae.png` | Illustration of the two original VAEs |
 | `data/splits.json`, `data/manifests/` | Saved duplicate-aware split and data audit (the images themselves are not in Git) |
 | `results/final_v1/export_winner/` | Winning VAE: weights, model code, README |
 | `results/final_v1/summary.txt` | Auto-generated summary of the notebook 05 run (shown in the app) |
@@ -231,7 +291,7 @@ DocRestore/
 
 Notebooks 02–04 were exploratory: the ablation, the hybrids and the heteroscedastic VAE. Their code and experiments are all reproduced in notebook 05, so they were removed; they remain in the git history. Other `results/` folders, raw data and generated pages stay local.
 
-## Limitations
+## 11. Limitations
 
 - The holdout pages are generated, not real scans. Their fonts overlap with the development pages.
 - The Kaggle data has only 36 distinct clean pages and two reused text passages. The split keeps duplicates together, but similar layouts still appear in more than one partition. The validation split was used to choose designs.

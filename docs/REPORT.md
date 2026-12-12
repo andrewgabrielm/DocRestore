@@ -1,5 +1,9 @@
 # DocRestore: technical report
 
+> This is the detailed companion to the [README](../README.md), which gives a short, plain-language overview, a glossary and setup steps. Start there if you are new to the project.
+
+**In brief.** DocRestore restores degraded document images with variational autoencoders (VAEs). Fourteen designs were compared under one protocol. The winner, a high-resolution-latent VAE (`hires_lat8`, 9,601 parameters), restores as well as a plain CNN while its latent code stays in use. On 30 fresh test pages it improves on the project's original residual VAE by +3.1 dB PSNR, 1.9 points fewer OCR character errors and 4.9 points more numbers read correctly.
+
 This report describes everything done in the DocRestore project:
 
 - the data and how it was split
@@ -9,6 +13,8 @@ This report describes everything done in the DocRestore project:
 - all results, including negative ones
 - the exported model, the app and its deployment
 - the project's limits
+
+The layout of the repository is in the README's [project structure](../README.md#10-project-structure) section.
 
 Unless stated otherwise, numbers come from the saved run of [`notebooks/05_final.ipynb`](../notebooks/05_final.ipynb) (`results/final_v1`). The original two-model study is in [`notebooks/01_docrestore_final.ipynb`](../notebooks/01_docrestore_final.ipynb).
 
@@ -169,6 +175,15 @@ A test confirms that tiling and stitching an unchanged image returns it exactly.
 
 Notebook 05 defines all 14 models in one code block. That same code is shipped with the exported winner, so the app runs exactly the code that was trained.
 
+The figure compares the four main VAEs in simplified form (the README uses the same figure). In each row, orange bold text marks what changed from the row above. It omits exact layer shapes and kernel sizes: those are in the layer diagrams of 5.1, 5.5 and 5.6, which also mark each layer as `[NEW]`, `[CHANGED]` or `[SAME]`:
+
+1. the baseline VAE (5.1)
+2. the residual VAE (5.1)
+3. the winning high-resolution-latent VAE (5.5)
+4. the heteroscedastic VAE (5.6)
+
+![Baseline, residual, high-resolution-latent and heteroscedastic VAE](architecture_comparison.png)
+
 ### 5.1 Original VAEs (`baseline`, `residual`): 6,361 parameters each
 
 ```
@@ -277,7 +292,24 @@ The latent has more values than the patch has pixels, so it is not a compressive
 
 ### 5.6 Heteroscedastic VAE (`hires_het`): 9,746 parameters
 
-`hires_het` is `hires_lat8` whose decoder outputs two maps: the correction and a per-pixel log-variance `log v`, clamped to [−10, 2]. It is trained with a Gaussian negative log-likelihood instead of MSE:
+`hires_het` is `hires_lat8` whose decoder outputs two maps: the correction and a per-pixel log-variance `log v`, clamped to [−10, 2]. Markers are relative to `hires_lat8` (5.5):
+
+```
+y: 1×128×128
+ │ Conv 3×3, 1→16, ReLU                     16×128×128    [SAME]
+ │ Conv 3×3, dilation 2, 16→16, ReLU        16×128×128    [SAME]
+ │ Conv 3×3, stride 2, 16→16, ReLU          16×64×64      [SAME]
+ ├─ Conv 1×1, 16→8 → μ                       8×64×64      [SAME]
+ └─ Conv 1×1, 16→8 → log σ² (clamped)                     [SAME]
+z (8×64×64)
+ │ ConvTranspose 4×4, stride 2, 8→16, ReLU  16×128×128    [SAME]
+ │ Conv 3×3, dilation 2, 16→16, ReLU        16×128×128    [SAME]
+ │ Conv 3×3, 16→2                            2×128×128    [CHANGED] two output channels (was 1)
+ ├─ channel 1: r      → x̂ = clip(y + tanh(r), 0, 1)       [SAME]    residual output
+ └─ channel 2: log v  → v = exp(clamp(log v, −10, 2))      [NEW]     per-pixel variance map
+```
+
+The extra output channel adds 145 parameters (9,601 → 9,746). It is trained with a Gaussian negative log-likelihood instead of MSE:
 
 ```
 L = ½ · mean( exp(−log v) · (x̂ − x)² + log v ) + β · KL
